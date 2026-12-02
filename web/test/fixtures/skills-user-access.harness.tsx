@@ -439,6 +439,11 @@ test("管理员保存资料时保留原同源封面，其他媒体地址需要�
     for (const url of ["/some-other-file", "ftp://media.example.com/video"]) {
         await enterUrl(url);
         await act(async () => save.click());
+        // 表单先异步验证，再把错误渲染到抽屉。
+        const deadline = Date.now() + 1500;
+        while (!drawer.textContent?.includes("请输入有效的 HTTP(S) 媒体链接") && Date.now() < deadline) {
+            await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+        }
         expect(drawer.textContent).toContain("请输入有效的 HTTP(S) 媒体链接");
         expect(submittedMedia()).toHaveLength(1);
     }
