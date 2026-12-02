@@ -665,7 +665,12 @@ test("段详情区分同一素材的历史剪点、当前入片时长和待测�
         );
     await act(async () => render(sample));
     expect(document.querySelector(".drama-sdx-facts dd")?.textContent).toBe("9.2 秒");
-    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="预览 V1，不切换当前版本"]')!.click());
+    const previewSelector = '[aria-label="预览 V1，不切换当前版本"]';
+    const deadline = Date.now() + 1500;
+    while (!document.querySelector(previewSelector) && Date.now() < deadline) {
+        await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+    }
+    await act(async () => document.querySelector<HTMLButtonElement>(previewSelector)!.click());
     expect(document.querySelector(".drama-sdx-preview-banner")?.textContent).toContain("正片标记 7.6 秒");
     await act(async () => render({ ...sample, videoDurationMs: undefined }));
     expect(document.querySelector(".drama-sdx-facts dd")?.textContent).toBe("已标记 9.2 秒（素材实长待测）");
