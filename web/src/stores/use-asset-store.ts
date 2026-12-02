@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
@@ -328,8 +330,7 @@ async function normalizePersistedAsset(asset: Asset): Promise<Asset> {
 }
 
 export async function generationAssetId(effectKey: string) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(effectKey));
-    return `generation_${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+    return `generation_${bytesToHex(sha256(new TextEncoder().encode(effectKey)))}`;
 }
 
 export const useAssetStore = create<AssetStore>()(

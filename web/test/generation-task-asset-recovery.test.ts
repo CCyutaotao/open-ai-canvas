@@ -138,6 +138,7 @@ describe("已完成生成资产恢复", () => {
         const reTask = { ...task, id: "task-rematerialize" };
         const effectKey = `materialize:${reTask.id}:0`;
         const derivedId = await generationAssetId(effectKey);
+        expect(derivedId).toBe("generation_6d033ddf2cbe9b58de84ef7800007410ce81a8d1b32c639551eb4d470ec4cc00");
         const effectStore = createProviderNeutralGenerationTaskEffectStore();
         const claim = await effectStore.claim(effectKey, reTask.id);
         if (claim.status !== "claimed") throw new Error("预期能重建物化effect");
@@ -147,8 +148,16 @@ describe("已完成生成资产恢复", () => {
             if (config.url === "/resources/access") return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: { items: [{ access: { url: "https://media.example.test/video.mp4", delivery: "origin" } }] }, msg: "ok" } };
             return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: {}, msg: "ok" } };
         };
-        const materialized = await materializeGenerationTaskAssets(reTask);
-        expect(materialized.outputs?.[0]?.materializedAssetId).toBe(derivedId);
-        expect(useAssetStore.getState().assets.map((item) => item.id)).toContain(derivedId);
+        // HTTP 部署中浏览器提供 crypto.getRandomValues，但不提供 SubtleCrypto。
+        const previous = Object.getOwnPropertyDescriptor(crypto, "subtle");
+        Object.defineProperty(crypto, "subtle", { configurable: true, value: undefined });
+        try {
+            const materialized = await materializeGenerationTaskAssets(reTask);
+            expect(materialized.outputs?.[0]?.materializedAssetId).toBe(derivedId);
+            expect(useAssetStore.getState().assets.map((item) => item.id)).toContain(derivedId);
+        } finally {
+            if (previous) Object.defineProperty(crypto, "subtle", previous);
+            else Reflect.deleteProperty(crypto, "subtle");
+        }
     });
 });
