@@ -12,6 +12,7 @@
 package logging
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"yingce/backend/internal/requestid"
 )
 
 const (
@@ -115,20 +118,46 @@ func Setup(config Config) {
 	slowRequest, slowSQL = config.SlowRequest, config.SlowSQL
 	settingsMu.Unlock()
 
-	options := &slog.HandlerOptions{Level: level}
+	options := &slog.HandlerOptions{Level: level, ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+			return slog.String(a.Key, a.Value.Time().In(beijing).Format(time.DateTime))
+		}
+		return a
+	}}
 	var handler slog.Handler
 	if config.JSON {
 		handler = slog.NewJSONHandler(output, options)
 	} else {
 		handler = slog.NewTextHandler(output, options)
 	}
-	slog.SetDefault(slog.New(handler))
+	slog.SetDefault(slog.New(requestLogHandler{handler}))
 	// SetDefault 之后标准库 log 也写入同一个 Handler；存量调用基本都是失败分支，按 WARN 输出。
 	slog.SetLogLoggerLevel(slog.LevelWarn)
 }
 
 // SetLevel 允许运行时调整级别（例如临时打开 debug 排障）。
 func SetLevel(value slog.Level) { level.Set(value) }
+
+var beijing = time.FixedZone("UTC+8", 8*60*60)
+
+type requestLogHandler struct{ slog.Handler }
+
+func (h requestLogHandler) Handle(ctx context.Context, record slog.Record) error {
+	if id := requestid.From(ctx); id != "" {
+		found := false
+		record.Attrs(func(a slog.Attr) bool { found = a.Key == "request_id"; return !found })
+		if !found {
+			record.AddAttrs(slog.String("request_id", id))
+		}
+	}
+	return h.Handler.Handle(ctx, record)
+}
+func (h requestLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return requestLogHandler{h.Handler.WithAttrs(attrs)}
+}
+func (h requestLogHandler) WithGroup(name string) slog.Handler {
+	return requestLogHandler{h.Handler.WithGroup(name)}
+}
 
 func DebugEnabled() bool { return level.Level() <= slog.LevelDebug }
 

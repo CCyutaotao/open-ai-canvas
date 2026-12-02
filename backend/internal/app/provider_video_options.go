@@ -14,6 +14,16 @@ func isPublicMediaURL(value string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
+func usesKlingVideoPreview(task model.Task, input canvasGenerationInput, config providerConfig) bool {
+	if input.Mode != "video" || task.Type != "canvas_video" || task.WorkbenchKind != "" || task.AgentRunID != "" || task.MediaRecoveryJSON != "" {
+		return false
+	}
+	if input.WorkflowStepID != "" || metadataString(input.Metadata, "workflowStepId") != "" || metadataString(input.Metadata, "source") == "drama_production" || input.Metadata[videoProcessingMetadataKey] == true {
+		return false
+	}
+	return config.InterfaceType == "kling-video" || config.InterfaceType == "kling-v4-official" || strings.HasPrefix(strings.ToLower(config.Model), "kling-")
+}
+
 func isSeedanceVideoConfig(config providerConfig) bool {
 	modelName := strings.ToLower(config.Model)
 	return strings.Contains(modelName, "seedance") || strings.Contains(modelName, "doubao-seedance") || isArkPlanVideoConfig(config)

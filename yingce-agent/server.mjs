@@ -1,10 +1,20 @@
 import { spawn } from "node:child_process";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { createInterface } from "node:readline";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RunDirectories } from "./run-directories.mjs";
 import { AdmissionError, SessionAdmission } from "./session-admission.mjs";
+
+const beijingClock = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+function log(level, msg, requestID, extra = {}) {
+  console.error(JSON.stringify({ time: beijingClock.format(new Date()), level, msg, request_id: requestID, ...extra }));
+}
 
 function positiveInt(raw, fallback, max) {
   const parsed = Number(raw);
@@ -69,6 +79,7 @@ export async function createAgentServer(options = {}) {
   const killGrace = options.killGrace ?? positiveInt(process.env.YINGCE_AGENT_KILL_GRACE_SECONDS, 5, 60) * 1000;
   const directories = await new RunDirectories({
     root: options.tempRoot,
+    onError: (message, error) => log("ERROR", message, undefined, { error: error.message }),
     orphanTTL: options.orphanTTL ?? positiveInt(process.env.YINGCE_AGENT_ORPHAN_TTL_SECONDS, 86400, 604800) * 1000,
   }).initialize();
   const gate = new SessionAdmission({
@@ -84,7 +95,7 @@ export async function createAgentServer(options = {}) {
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   };
 
-  async function execute(body, response, signal) {
+  async function execute(body, response, signal, requestID) {
     const directory = await directories.create();
     let child;
     let killTimer;
@@ -95,7 +106,7 @@ export async function createAgentServer(options = {}) {
         cwd: dirname(runtimePath),
         env: {
           PATH: process.env.PATH || "", NODE_ENV: "production", PI_OFFLINE: "1",
-          YINGCE_AGENT_RUN_DIR: directory.path,
+          YINGCE_AGENT_RUN_DIR: directory.path, YINGCE_REQUEST_ID: requestID,
           HOME: directory.path, TMPDIR: directory.path,
         },
         stdio: ["pipe", "pipe", "pipe"],
@@ -130,9 +141,11 @@ export async function createAgentServer(options = {}) {
         });
         // pipe pauses the child when the HTTP client is slow; stderr also respects backpressure.
         child.stdout.pipe(response, { end: false });
-        child.stderr.pipe(process.stderr, { end: false });
+        const lines = createInterface({ input: child.stderr, crlfDelay: Infinity });
+        lines.on("line", line => log("WARN", line, requestID));
         child.stdin.end(body);
         const result = await exited;
+        if (sawRuntimeError) log("ERROR", "Agent runtime reported a failure", requestID);
         if (childError) throw childError;
         if (result.code !== 0 && !signal.aborted && !sawRuntimeError) throw new Error(`Agent runtime exited ${result.exitSignal || `with code ${result.code}`}`);
         if (!response.destroyed) response.end();
@@ -157,11 +170,19 @@ export async function createAgentServer(options = {}) {
 
   const server = createServer(async (request, response) => {
     request.pause();
+    const incoming = request.headers["x-request-id"];
+    const requestID = typeof incoming === "string" && /^req-[0-9a-f]{24}$/.test(incoming)
+      ? incoming : "req-" + randomBytes(12).toString("hex");
+    response.setHeader("X-Request-ID", requestID);
     if (request.method === "GET" && request.url === "/healthz") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ ok: !gate.closed, active: gate.active, limit: gate.limit, sessionCap, queued: gate.waiters.length, queueLimit: gate.maxQueue }));
       return;
     }
+    response.once("close", () => {
+      const status = response.writableFinished ? response.statusCode : 499;
+      log(status >= 500 ? "ERROR" : status >= 400 ? "WARN" : "INFO", "Agent request", requestID, { method: request.method, status });
+    });
     if (!authorized(request)) {
       sendError(response, new AdmissionError(401, "unauthorized"));
       return;
@@ -177,7 +198,7 @@ export async function createAgentServer(options = {}) {
         const next = positiveInt(body.maxSessions, 0, 64);
         if (!next) throw new AdmissionError(400, "maxSessions must be an integer from 1 to 64");
         gate.setLimit(Math.min(next, sessionCap));
-        if (next > sessionCap) console.warn(`Agent requested concurrency ${next} is bounded by deployment cap ${sessionCap}`);
+        if (next > sessionCap) log("WARN", `Agent requested concurrency ${next} is bounded by deployment cap ${sessionCap}`, requestID);
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ ok: true, active: gate.active, requestedLimit: next, limit: gate.limit, sessionCap, queued: gate.waiters.length }));
         return;
@@ -187,12 +208,12 @@ export async function createAgentServer(options = {}) {
       release = await gate.acquire(controller.signal);
       const body = await readBody(request, 32 * 1024 * 1024, bodyTimeout, controller.signal);
       JSON.parse(body.toString("utf8"));
-      const execution = execute(body, response, controller.signal);
+      const execution = execute(body, response, controller.signal, requestID);
       cleanups.add(execution);
       try { await execution; } finally { cleanups.delete(execution); }
     } catch (error) {
       sendError(response, error instanceof SyntaxError ? new AdmissionError(400, "invalid JSON request") : error);
-      if (!(error instanceof AdmissionError) && !(error instanceof SyntaxError) && !controller.signal.aborted) console.error("Agent request failed", error);
+      if (!(error instanceof AdmissionError) && !(error instanceof SyntaxError) && !controller.signal.aborted) log("ERROR", "Agent request failed", requestID, { error: error.message });
     } finally {
       release?.();
       response.off("close", abort);
@@ -226,12 +247,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
     for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
       service.close().then(() => { process.exitCode = 0; }, error => {
-        console.error("Agent shutdown failed", error);
+        log("ERROR", "Agent shutdown failed", undefined, { error: error.message });
         process.exitCode = 1;
       });
     });
   } catch (error) {
-    console.error(error.message);
+    log("ERROR", error.message);
     process.exitCode = 1;
   }
 }

@@ -13,6 +13,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"yingce/backend/internal/requestid"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -314,6 +315,7 @@ func (s *Service) runCloudAgentModelStep(ctx context.Context, userID, runID stri
 			input["referenceImages"] = references
 		}
 		req := CreateTaskRequest{
+			RequestID: requestid.From(ctx),
 			ProjectID: state.Request.CanvasID,
 			Type:      "canvas_text",
 			// Operation: cloudAgentStepOperation

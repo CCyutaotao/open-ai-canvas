@@ -1919,6 +1919,52 @@ func TestRunVideoTaskUsesNewAPIForAnyVideoModel(t *testing.T) {
 	}
 }
 
+func TestLegacyKlingPreviewKeepsSignedURLAndDownloadsProtectedContent(t *testing.T) {
+	allowLoopbackProviderTest(t)
+	const signed = "https://video.example.invalid/result.mp4?sig=a%2Fb"
+	for _, protected := range []bool{false, true} {
+		contentRequests := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "POST /v1/videos":
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"id":"v1"}`)
+			case "GET /v1/videos/v1":
+				w.Header().Set("Content-Type", "application/json")
+				url := signed
+				if protected {
+					url = "http://" + r.Host + "/v1/videos/v1/content"
+				}
+				fmt.Fprintf(w, `{"status":"completed","result_url":%q}`, url)
+			case "GET /v1/videos/v1/content":
+				contentRequests++
+				if r.Header.Get("Authorization") != "Bearer test-key" {
+					t.Error("missing content authorization")
+				}
+				w.Header().Set("Content-Type", "video/mp4")
+				fmt.Fprint(w, "video")
+			default:
+				t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+		input := canvasGenerationInput{Mode: "video", Prompt: "街景", Config: providerConfig{BaseURL: server.URL + "/v1", APIKey: "test-key", Model: "kling-4.0", directVideoPreview: true}}
+		result, err := runVideoTaskForTest(t.Context(), input)
+		server.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		video := result["video"].(map[string]interface{})
+		if protected {
+			if contentRequests != 1 || video["dataUrl"] != "data:video/mp4;base64,dmlkZW8=" {
+				t.Fatalf("protected result=%v downloads=%d", video, contentRequests)
+			}
+		} else if contentRequests != 0 || video["dataUrl"] != signed || video["url"] != signed {
+			t.Fatalf("preview result=%v downloads=%d", video, contentRequests)
+		}
+	}
+}
+
 func TestRunVideoTaskRetriesTransientPollFailureWithoutRecreating(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	createCalls := 0

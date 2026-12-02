@@ -14,6 +14,7 @@ import (
 	"time"
 
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/requestid"
 )
 
 func TestRemoteRunCallsBridgeAndRejectsBadToken(t *testing.T) {
@@ -32,7 +33,7 @@ for await (const chunk of process.stdin) raw += chunk;
 const request = JSON.parse(raw);
 const response = await fetch(new URL("/tool", request.bridgeURL), {
   method: "POST",
-  headers: { "content-type": "application/json", authorization: "Bearer " + request.bridgeToken },
+  headers: { "X-Request-ID": process.env.YINGCE_REQUEST_ID, "content-type": "application/json", authorization: "Bearer " + request.bridgeToken },
   body: JSON.stringify({ name: "lookup" }),
 });
 if (!response.ok) {
@@ -97,13 +98,18 @@ if (!response.ok) {
 	called := false
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	id := requestid.New()
+	ctx = requestid.With(ctx, id)
 	err = Run(ctx, endpoint, token, "127.0.0.1", agentruntime.ProcessRequest{
 		Model: map[string]any{"id": "m"},
 	}, agentruntime.Bridge{
 		Model: func(context.Context, map[string]json.RawMessage) (any, error) {
 			return map[string]any{"ok": true}, nil
 		},
-		Tool: func(context.Context, map[string]json.RawMessage) (any, error) {
+		Tool: func(callCtx context.Context, _ map[string]json.RawMessage) (any, error) {
+			if got := requestid.From(callCtx); got != id {
+				t.Errorf("bridge request ID = %q, want %q", got, id)
+			}
 			called = true
 			return map[string]any{"content": "ok"}, nil
 		},

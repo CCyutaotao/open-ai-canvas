@@ -41,7 +41,7 @@ func TestKlingDetachedPollingKeepsCreationReceipt(t *testing.T) {
 				_, _ = w.Write([]byte(`{"code":0,"request_id":"trace-poll-a","data":[{"id":"other","status":"failed"},{"id":"upstream-generation","status":"processing"}]}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"code":0,"request_id":"trace-poll-b","data":[{"id":"other","status":"processing"},{"id":"upstream-generation","status":"succeeded","outputs":[{"type":"video","url":"https://cdn.example.org/video.mp4"}]}]}`))
+			_, _ = w.Write([]byte(`{"code":0,"request_id":"trace-poll-b","data":[{"id":"other","status":"processing"},{"id":"upstream-generation","status":"succeeded","outputs":[{"type":"video","url":"https://media.example.invalid/video.mp4?sig=a%2Fb"}]}]}`))
 		default:
 			t.Errorf("unexpected %s %s", req.Method, req.URL)
 			http.NotFound(w, req)
@@ -80,9 +80,29 @@ func TestKlingDetachedPollingKeepsCreationReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := pollProtocolTask(withProviderAnalytics(t.Context(), service, *stored), input.Config, adapter, protocolRequestFromInput(input), stored.ProviderRequestID)
-	if err != nil || state.Status != protocol.StatusSucceeded || state.Result == nil || len(state.Result.Videos) != 1 || posts != 1 || gets != 2 {
-		t.Fatalf("result=%v err=%v, POST=%d GET=%d", state, err, posts, gets)
+	result, _, err := service.processTask(t.Context(), *stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = service.persistGeneratedMediaResult(task.UserID, result)
+	video, ok := result["video"].(map[string]interface{})
+	if err != nil || !ok || video["dataUrl"] != "https://media.example.invalid/video.mp4?sig=a%2Fb" || video["url"] != video["dataUrl"] || video["resourceId"] != nil || posts != 1 || gets != 2 {
+		t.Fatalf("result=%v err=%v, POST=%d GET=%d", result, err, posts, gets)
+	}
+	var downloads int64
+	if err := db.Model(&model.ApiCallLog{}).Where("task_id = ? AND request_kind = 'download'", task.ID).Count(&downloads).Error; err != nil || downloads != 0 {
+		t.Fatalf("downloads=%d err=%v", downloads, err)
+	}
+	payload, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.saveTaskCompletionWithinStorageQuota(stored, payload, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = service.repo.Task(task.ID)
+	if err != nil || stored.Status != model.TaskStatusSucceeded || stored.ResultJSON != string(payload) || stored.MediaRecoveryJSON != "" {
+		t.Fatalf("unexpected task completion: %v, err=%v", stored, err)
 	}
 	updated, err := service.repo.BillingOrder(order.ID)
 	if err != nil || updated.ProviderRequestID != id {

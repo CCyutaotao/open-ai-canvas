@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"yingce/backend/internal/requestid"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -140,7 +141,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), taskExecutionTimeout(task, policy.Task))
+	ctx, cancel := context.WithTimeout(requestid.With(context.Background(), task.RequestID), taskExecutionTimeout(task, policy.Task))
 	defer cancel()
 	leaseDone := make(chan struct{})
 	leaseLost := make(chan error, 1)

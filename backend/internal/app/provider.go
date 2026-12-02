@@ -26,6 +26,7 @@ type canvasGenerationInput struct {
 	TextHistory      []providerTextMessage  `json:"textHistory"`
 	Mask             *providerMedia         `json:"mask"`
 	Metadata         map[string]interface{} `json:"metadata"`
+	WorkflowStepID   string                 `json:"workflowStepId,omitempty"`
 	AgentRequests    *agentToolRequests     `json:"agentRequests"`
 	TextOptions      canvasTextOptions      `json:"textOptions"`
 	ImageCapability  *ImageCapabilityConfig `json:"-"`
@@ -62,6 +63,7 @@ type providerTextMessage struct {
 }
 
 type providerConfig struct {
+	directVideoPreview    bool // 仅由普通画布任务设置，不从客户端配置反序列化。
 	registry              *protocol.Registry
 	videoResultParser     protocolPollParser
 	pinned                bool
@@ -175,6 +177,7 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 	if err != nil {
 		return nil, err
 	}
+	config.directVideoPreview = usesKlingVideoPreview(task, input, config)
 	input.Config = config
 	if config.releaseWithdrawn && resumedProviderRequestID(ctx) == "" {
 		return nil, errors.New("原任务的插件已撤下，无法创建新的上游任务")

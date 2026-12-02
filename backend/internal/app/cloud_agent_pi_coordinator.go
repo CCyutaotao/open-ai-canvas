@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"yingce/backend/internal/requestid"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -298,6 +299,7 @@ func (s *Service) runCloudAgentPiSession(ctx context.Context, userID, runID stri
 	if err != nil {
 		return fmt.Errorf("load task: %w", err)
 	}
+	ctx = requestid.With(ctx, task.RequestID)
 
 	runtimeState, err := cloudAgentDecode(run)
 	if err != nil {

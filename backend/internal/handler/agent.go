@@ -216,6 +216,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("请求必须只包含一个 JSON 对象"))
 			return
 		}
+		req.RequestID = RequestID(c)
 		run, err := svc.CreateCloudAgentRun(user.ID, req, c.Param("id"))
 		if err != nil {
 			failService(c, err)

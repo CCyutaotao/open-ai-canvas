@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"yingce/backend/internal/requestid"
 
 	agentruntime "yingce/backend/internal/agent/runtime"
 )
@@ -31,6 +32,7 @@ func Inspect(ctx context.Context, endpoint string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	requestid.Inject(request)
 	response, err := remoteClient.Do(request)
 	if err != nil {
 		return Status{}, err
@@ -65,6 +67,7 @@ func SetLimit(ctx context.Context, endpoint, serviceToken string, limit int) err
 	}
 	request.Header.Set("Authorization", "Bearer "+serviceToken)
 	request.Header.Set("Content-Type", "application/json")
+	requestid.Inject(request)
 	response, err := remoteClient.Do(request)
 	if err != nil {
 		return err
@@ -107,6 +110,7 @@ func Run(ctx context.Context, endpoint, serviceToken, bridgeHost string, request
 	}
 	httpRequest.Header.Set("Authorization", "Bearer "+serviceToken)
 	httpRequest.Header.Set("Content-Type", "application/json")
+	requestid.Inject(httpRequest)
 	response, err := remoteClient.Do(httpRequest)
 	if err != nil {
 		return fmt.Errorf("call yingce-agent: %w", err)

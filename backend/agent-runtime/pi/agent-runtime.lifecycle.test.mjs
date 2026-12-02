@@ -38,11 +38,13 @@ test("real runtime directories are reclaimed after normal exit, HTTP cancellatio
   for (const mode of ["normal", "cancel", "kill"]) {
     await t.test(mode, async t => {
       const service = await startService(t);
+      const requestID = "req-0123456789abcdef01234567";
       let entered = false;
       const bridge = createServer(async (request, response) => {
         for await (const chunk of request) {}
         response.setHeader("content-type", "application/json");
         if (request.url === "/model") {
+          assert.equal(request.headers["x-request-id"], requestID);
           entered = true;
           if (mode !== "normal") return;
           response.end(JSON.stringify({ text: "completed" }));
@@ -54,9 +56,10 @@ test("real runtime directories are reclaimed after normal exit, HTTP cancellatio
       t.after(async () => { bridge.closeAllConnections(); await new Promise(resolve => bridge.close(resolve)); });
       const controller = new AbortController();
       const response = await fetch(`${service.url}/v1/runs`, {
-        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: controller.signal,
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "X-Request-ID": requestID }, signal: controller.signal,
         body: JSON.stringify({ bridgeURL: `http://127.0.0.1:${bridge.address().port}`, bridgeToken: "local-test", prompt: "test", systemPrompt: "test", tools: [], model: { id: "test-model", contextWindow: 8192, maxTokens: 1024 } }),
       });
+      assert.equal(response.headers.get("x-request-id"), requestID);
       const result = response.text().catch(error => error);
       await until(() => entered);
       if (mode === "cancel") controller.abort();

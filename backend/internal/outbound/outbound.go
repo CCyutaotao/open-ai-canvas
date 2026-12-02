@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/requestid"
 
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/proxy"
@@ -35,8 +36,8 @@ type OutboundHeader struct {
 }
 
 var (
-	outboundTransport          = newOutboundTransport(resolveOutboundHost)
-	customRelayTransport       = newOutboundTransport(resolveCustomRelayHost)
+	outboundTransport          = requestTransport{newOutboundTransport(resolveOutboundHost)}
+	customRelayTransport       = requestTransport{newOutboundTransport(resolveCustomRelayHost)}
 	blockedCustomRelayPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),
 		netip.MustParsePrefix("100.64.0.0/10"),
@@ -180,7 +181,7 @@ func OutboundHTTPClientWithProxy(timeout time.Duration, proxyURL string) *http.C
 		return &http.Client{Transport: rejectingTransport{err: errors.New("渠道代理地址无效")}, Timeout: timeout}
 	}
 	return &http.Client{
-		Transport: transport,
+		Transport: requestTransport{transport},
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxOutboundRedirects {
@@ -190,6 +191,16 @@ func OutboundHTTPClientWithProxy(timeout time.Duration, proxyURL string) *http.C
 			return err
 		},
 	}
+}
+
+type requestTransport struct{ *http.Transport }
+
+func (t requestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if requestid.From(req.Context()) != "" {
+		req = req.Clone(req.Context())
+		requestid.Inject(req)
+	}
+	return t.Transport.RoundTrip(req)
 }
 
 type rejectingTransport struct{ err error }

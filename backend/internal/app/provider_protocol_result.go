@@ -11,10 +11,34 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/protocol"
 )
 
 type protocolPollParser func(context.Context, protocol.PollContext, []byte) (protocol.PollResult, error)
+
+// 返回无需渠道鉴权的成片地址。内容代理可能使用不同于内网 BaseURL 的公网域名。
+func directVideoPreviewResult(config providerConfig, ref protocol.MediaReference) map[string]interface{} {
+	raw := strings.TrimSpace(ref.URL)
+	if !config.directVideoPreview || !outbound.IsPublicHTTPSMediaURL(raw) || sameProviderOrigin(config.BaseURL, raw) {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/content") {
+		return nil
+	}
+	video := map[string]interface{}{"dataUrl": raw, "url": raw}
+	if ref.MIMEType != "" {
+		video["mimeType"] = ref.MIMEType
+	}
+	if len(ref.Metadata) > 0 {
+		video["metadata"] = ref.Metadata
+	}
+	if ref.Name != "" {
+		video["name"] = ref.Name
+	}
+	return map[string]interface{}{"mode": "video", "video": video}
+}
 
 func parseProtocolPoll(ctx context.Context, poll protocol.PollContext, body []byte, original protocol.Adapter, videoResultParser protocolPollParser) (protocol.PollResult, error) {
 	parse := func(parser protocolPollParser) (protocol.PollResult, error) {
@@ -83,6 +107,12 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 	}
 	if len(references) == 0 {
 		return nil, errors.New("声明式协议已完成但没有返回媒体地址")
+	}
+	if mode == "video" && len(references) == 1 && references[0].DataURL == "" {
+		if output := directVideoPreviewResult(config, references[0]); output != nil {
+			attachProtocolUsage(output, mode, result)
+			return output, nil
+		}
 	}
 	if output, handled, err := recoverProtocolMedia(ctx, config, mode, references); handled {
 		if err == nil {

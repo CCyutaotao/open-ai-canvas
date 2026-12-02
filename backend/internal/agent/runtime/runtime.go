@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/requestid"
 )
 
 const requestLimit = 32 << 20
@@ -100,6 +101,7 @@ func Run(ctx context.Context, request ProcessRequest, bridge Bridge) error {
 		"PATH=" + os.Getenv("PATH"),
 		"NODE_ENV=production",
 		"PI_OFFLINE=1",
+		"YINGCE_REQUEST_ID=" + requestid.From(ctx),
 		"YINGCE_AGENT_RUN_DIR=" + directory.path,
 		"HOME=" + directory.path,
 		"TMPDIR=" + directory.path,
@@ -249,7 +251,9 @@ func BridgeCall(w http.ResponseWriter, r *http.Request, expectedToken string, ha
 		http.Error(w, `{"error":"invalid bridge payload"}`, http.StatusBadRequest)
 		return
 	}
-	result, err := handler(r.Context(), payload)
+	ctx := requestid.With(r.Context(), requestid.FromHeader(r.Header))
+	w.Header().Set(requestid.Header, requestid.From(ctx))
+	result, err := handler(ctx, payload)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(http.StatusUnprocessableEntity)

@@ -135,7 +135,12 @@ func runVideoTaskWithPolicy(ctx context.Context, input canvasGenerationInput, ov
 		}
 		status := strings.ToLower(stringField(state, "status"))
 		if status == "completed" || status == "succeeded" || status == "success" || status == "done" {
-			if videoURL := newAPIVideoResultURL(state); videoURL != "" {
+			videoURL := newAPIVideoResultURL(state)
+			previewURL := firstNonEmpty(videoURL, stringField(state, "result_url"), stringField(state, "resultUrl"))
+			if output := directVideoPreviewResult(input.Config, protocol.MediaReference{URL: previewURL}); output != nil {
+				return videoPollOutcome{Done: true, Result: output}, nil
+			}
+			if videoURL != "" {
 				data, mimeType, err := runVideoDownload(ctx, id, pollPolicy, func(ctx context.Context) ([]byte, string, error) {
 					return getProviderExternalBinary(withProviderRequestKind(ctx, "download"), input.Config, videoURL)
 				})

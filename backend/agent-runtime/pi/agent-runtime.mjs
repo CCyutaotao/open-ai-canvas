@@ -68,6 +68,7 @@ async function bridge(request, path, body, signal) {
   const response = await fetch(new URL(path, request.bridgeURL), {
     method: "POST",
     headers: {
+      ...(process.env.YINGCE_REQUEST_ID ? { "X-Request-ID": process.env.YINGCE_REQUEST_ID } : {}),
       "content-type": "application/json",
       authorization: `Bearer ${request.bridgeToken}`,
     },

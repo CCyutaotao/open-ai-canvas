@@ -7,10 +7,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/requestid"
 )
 
 const (
-	requestIDHeader = "X-Request-ID"
+	requestIDHeader = requestid.Header
 	traceIDHeader   = "X-Canvas-Trace-ID"
 	requestIDKey    = "canvas.request_id"
 	traceIDKey      = "canvas.trace_id"
@@ -22,7 +23,8 @@ var correlationIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,96}$`)
 // requestId 不能被客户端覆盖；traceId 只接受有限字符集，避免把任意请求头内容写入日志和诊断包。
 func RequestCorrelationMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		requestID := newCorrelationID("req")
+		requestID := requestid.New()
+		c.Request = c.Request.WithContext(requestid.With(c.Request.Context(), requestID))
 		traceID := normalizeCorrelationID(c.GetHeader(traceIDHeader))
 		if traceID == "" {
 			traceID = newCorrelationID("trace")
