@@ -149,15 +149,14 @@ describe("已完成生成资产恢复", () => {
             return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: {}, msg: "ok" } };
         };
         // HTTP 部署中浏览器提供 crypto.getRandomValues，但不提供 SubtleCrypto。
-        const previous = Object.getOwnPropertyDescriptor(crypto, "subtle");
-        Object.defineProperty(crypto, "subtle", { configurable: true, value: undefined });
+        const previous = globalThis.crypto;
+        Object.defineProperty(globalThis, "crypto", { configurable: true, value: { getRandomValues: previous.getRandomValues.bind(previous) } });
         try {
             const materialized = await materializeGenerationTaskAssets(reTask);
             expect(materialized.outputs?.[0]?.materializedAssetId).toBe(derivedId);
             expect(useAssetStore.getState().assets.map((item) => item.id)).toContain(derivedId);
         } finally {
-            if (previous) Object.defineProperty(crypto, "subtle", previous);
-            else Reflect.deleteProperty(crypto, "subtle");
+            Object.defineProperty(globalThis, "crypto", { configurable: true, value: previous });
         }
     });
 });
