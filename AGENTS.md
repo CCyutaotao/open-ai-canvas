@@ -18,6 +18,20 @@
 
 ## 2. 开始工作前
 
+### 在 dev 上开始开发
+
+每次开始开发或创建任务分支前，先用 `git status -sb` 检查工作区，保留已有改动。影策 fork 的主分支是 `main`。在影策仓库按顺序执行以下命令，每步成功后再继续。
+
+```bash
+git fetch origin refs/heads/dev:refs/remotes/origin/dev refs/heads/main:refs/remotes/origin/main
+git switch dev
+git merge origin/dev
+git merge origin/main
+git merge-base --is-ancestor origin/main HEAD
+```
+
+如有冲突，核对双方改动并完成合并。最后一条命令返回 0，表示当前 `dev` 已包含刚获取的主分支提交。此时可开始修改代码，或从这个 `dev` 创建任务分支，完成后合回 `dev`。
+
 ### Agent 本地开发
 
 详细说明请参考 [docs/AGENT_LOCAL_DEVELOPMENT.md](docs/AGENT_LOCAL_DEVELOPMENT.md)。
