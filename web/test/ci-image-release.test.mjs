@@ -29,7 +29,6 @@ function fixture(overrides = {}) {
     writeFileSync(output, "");
     const env = {
         ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
         GITHUB_OUTPUT: output,
         GITHUB_SHA: sha,
         GITHUB_REF: "refs/heads/main",
@@ -46,7 +45,7 @@ function fixture(overrides = {}) {
         ...overrides,
     };
     return {
-        run: (script, ...args) => spawnSync("bash", [path.join(scripts, script), ...args], { env, encoding: "utf8" }),
+        run: (script, ...args) => spawnSync("bash", ["-c", 'export PATH="$PWD/bin:$PATH"; exec bash "$@"', "fixture", path.join(scripts, script), ...args], { cwd: root, env, encoding: "utf8" }),
         output: () => readFileSync(output, "utf8"),
         call: () => (existsSync(env.MOCK_CALL) ? readFileSync(env.MOCK_CALL, "utf8") : ""),
     };
